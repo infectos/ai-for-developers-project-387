@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+export GOFLAGS=-mod=readonly
+
+frontend_sources() {
+  find frontend/src frontend/e2e frontend/vite.config.ts frontend/playwright.config.ts \
+    -path frontend/src/api/generated -prune -o \
+    -type f \( -name '*.ts' -o -name '*.tsx' \) -exec "$@" {} +
+}
+
+lint() {
+  echo "==> golangci-lint"
+  (cd backend && golangci-lint run ./...)
+
+  echo "==> Oxlint"
+  frontend_sources oxlint --deny-warnings
+
+  echo "==> jactionlint"
+  shopt -s nullglob
+  local workflows=(.github/workflows/*.{yml,yaml})
+  if (( ${#workflows[@]} )); then
+    jactionlint "${workflows[@]}"
+  fi
+}
+
+format_hint() {
+  echo "Run 'mise run format', review 'git diff' and stage only the intended changes with 'git add -p'." >&2
+}
+
+format_sources() {
+  local go_flag=-l ts_flag=--check
+  if [[ $1 == format ]]; then
+    go_flag=-w
+    ts_flag=--write
+  fi
+
+  echo "==> gofmt $go_flag"
+  local unformatted
+  unformatted=$(find backend -type f -name '*.go' ! -path backend/internal/api/generated.go \
+    -exec gofmt "$go_flag" {} +)
+  if [[ -n $unformatted ]]; then
+    echo "$unformatted" >&2
+    format_hint
+    exit 1
+  fi
+
+  echo "==> Oxfmt $ts_flag"
+  frontend_sources oxfmt "$ts_flag" --config frontend/.oxfmtrc.json || {
+    local status=$?
+    if [[ $1 == check ]]; then
+      format_hint
+    fi
+    return "$status"
+  }
+}
+
+pre_commit() {
+  lint
+  format_sources check
+}
+
+typecheck() {
+  echo "==> TypeScript (tsc -b)"
+  tar --exclude=node_modules --exclude=dist --exclude=.cache --exclude=.vite \
+    --exclude=.npm --exclude='*.tsbuildinfo' --exclude='.env*' -cf - frontend |
+    tar -xf - -C "$tmp"
+  # TypeScript пишет декларации SDK в собственный frontend/node_modules/.tmp.
+  ln -s /opt/frontend/node_modules "$tmp/node_modules"
+  (cd "$tmp/frontend" && tsc -b)
+}
+
+build() {
+  echo "==> go build"
+  go -C backend build -o "$tmp/server" ./cmd/server
+  if [[ ! -x $tmp/server ]]; then
+    echo "Missing or non-executable Go server: $tmp/server" >&2
+    exit 1
+  fi
+
+  echo "==> vite build"
+  (cd "$tmp/frontend" && vite build)
+  if [[ ! -s $tmp/frontend/dist/index.html ]]; then
+    echo "Missing or empty frontend/dist/index.html" >&2
+    exit 1
+  fi
+}
+
+usage() {
+  echo "Usage: check [lint|format|build|pre-commit]" >&2
+  exit 2
+}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+case "$#:${1-}" in
+  1:pre-commit) pre_commit ;;
+  1:lint) lint ;;
+  1:format) format_sources format ;;
+  1:build)
+    typecheck
+    build
+    ;;
+  0:)
+    echo "==> generate-check"
+    scripts/generate-check
+    pre_commit
+    typecheck
+    echo "==> go test"
+    go -C backend test -count=1 ./...
+    echo "==> frontend tests"
+    (cd "$tmp/frontend" && npm test)
+    build
+    echo "==> Playwright (Chromium)"
+    go -C backend build -tags=e2e -o "$tmp/server" ./cmd/server
+    (cd "$tmp/frontend" && playwright test)
+    ;;
+  *) usage ;;
+esac

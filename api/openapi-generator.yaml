@@ -1,0 +1,13 @@
+generatorName: typescript-fetch
+
+additionalProperties:
+  supportsES6: true
+  useSingleRequestParameter: true
+  stringEnums: false
+  hideGenerationTimestamp: true
+
+globalProperties:
+  apiDocs: "false"
+  modelDocs: "false"
+  apiTests: "false"
+  modelTests: "false"

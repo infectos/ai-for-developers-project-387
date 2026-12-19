@@ -1,0 +1,65 @@
+x-go-image: &go-image golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
+x-node-image: &node-image node:26.15.0-trixie@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+      args:
+        GO_IMAGE: *go-image
+    init: true
+    ports:
+      - "127.0.0.1:8080:8080"
+    develop:
+      watch:
+        - action: rebuild
+          path: ./backend
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+      args:
+        NODE_IMAGE: *node-image
+    init: true
+    ports:
+      - "127.0.0.1:5173:5173"
+    develop:
+      watch:
+        - action: sync
+          path: ./frontend/src
+          target: /app/frontend/src
+        - action: sync
+          path: ./frontend/index.html
+          target: /app/frontend/index.html
+        - action: rebuild
+          path: ./frontend
+          include:
+            - vite.config.ts
+            - tsconfig*.json
+            - package.json
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./api/package.json
+        - action: rebuild
+          path: ./package-lock.json
+
+  tools:
+    profiles: [tools]
+    build:
+      context: .
+      dockerfile: docker/tools.Dockerfile
+      args:
+        GO_IMAGE: *go-image
+        NODE_IMAGE: *node-image
+    init: true
+    volumes:
+      - .:/app
+      - go-cache:/cache/go
+      - npm-cache:/cache/npm
+
+volumes:
+  go-cache:
+  npm-cache:

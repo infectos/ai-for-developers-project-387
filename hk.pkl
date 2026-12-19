@@ -1,0 +1,33 @@
+amends "hk:/Config.pkl"
+
+hooks {
+  ["pre-commit"] {
+    stash = "git"
+    fix = false
+    stage = false
+    steps {
+      ["quality"] {
+        check = "docker compose run --rm --build -T tools check pre-commit"
+      }
+    }
+  }
+
+  ["commit-msg"] {
+    steps {
+      ["commitlint"] {
+        env {
+          ["message_file"] = "{{commit_msg_file}}"
+        }
+        check = "docker compose run --rm --build -T --workdir /opt/commitlint tools ./node_modules/.bin/commitlint --config ./commitlint.config.mjs < \"$message_file\""
+      }
+    }
+  }
+
+  ["pre-push"] {
+    steps {
+      ["quality"] {
+        check = "docker compose run --rm --build -T tools check"
+      }
+    }
+  }
+}

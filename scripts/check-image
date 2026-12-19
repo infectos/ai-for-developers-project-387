@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+docker build -t calendar .
+
+cleanup() {
+  if [[ -n ${container:-} ]]; then
+    docker logs "$container"
+    docker stop "$container" >/dev/null
+  fi
+}
+trap cleanup EXIT
+
+check_health() {
+  local body
+  body=$(curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 "$url/api/health")
+  [[ $body == '{"status":"ok"}' ]]
+}
+
+for port in 8080 9000; do
+  options=()
+  if [[ $port != 8080 ]]; then
+    options=(-e "PORT=$port")
+  fi
+  container=$(docker run --rm -d -p "127.0.0.1::$port" "${options[@]}" calendar)
+  url="http://$(docker port "$container" "$port/tcp")"
+  check_health
+  for path in / /owner /book/consultation; do
+    curl -fsS "$url$path" | grep -F '<div id="root">'
+  done
+
+  curl -fsS "$url/api/meeting-types" \
+    --json '{"id":"consultation","name":"Консультация","description":"Тест","minutes":30}'
+  docker restart "$container" >/dev/null
+  url="http://$(docker port "$container" "$port/tcp")"
+  check_health
+  [[ $(curl -fsS "$url/api/meeting-types") == '[]' ]]
+  docker stop "$container" >/dev/null
+  container=
+done

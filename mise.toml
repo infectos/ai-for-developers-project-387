@@ -1,0 +1,70 @@
+[tools]
+hk = "2.16.0"
+
+[tasks.hooks-install]
+description = "Установить Git-хуки в текущем клоне"
+run = "hk install --mise"
+
+[tasks.hooks-uninstall]
+description = "Удалить Git-хуки hk из текущего клона"
+run = "hk uninstall"
+
+[tasks.up]
+description = "Собрать и запустить приложение в фоне"
+run = "docker compose up --build -d"
+
+[tasks.dev]
+description = "Запустить приложение с автоматической перезагрузкой"
+run = "docker compose up --build --watch"
+
+[tasks.down]
+description = "Остановить и удалить контейнеры проекта"
+run = "docker compose down"
+
+[tasks.restart]
+description = "Перезапустить сервисы"
+run = "docker compose restart"
+
+[tasks.logs]
+description = "Следить за логами сервисов"
+run = "docker compose logs -f"
+
+[tasks.ps]
+description = "Показать состояние сервисов"
+run = "docker compose ps"
+
+[tasks.docker-build]
+description = "Собрать все образы, включая инструменты разработки"
+run = "docker compose --profile tools build"
+
+[tasks.shell]
+description = "Открыть Bash в контейнере tools"
+run = "docker compose run --rm --build tools bash"
+
+[tasks.generate]
+description = "Сгенерировать OpenAPI, серверный код Go и клиентский SDK"
+run = "docker compose run --rm --build tools generate"
+
+[tasks.generate-check]
+description = "Проверить актуальность сгенерированного API"
+run = "docker compose run --rm --build tools generate-check"
+
+[tasks.test]
+description = "Запустить тесты бэкенда на Go"
+run = "docker compose run --rm --build tools go -C backend test -count=1 ./..."
+
+[tasks.lint]
+description = "Проверить Go, TypeScript и GitHub Actions линтерами"
+run = "docker compose run --rm --build tools check lint"
+
+[tasks.format]
+description = "Отформатировать исходники Go и TypeScript"
+run = "docker compose run --rm --build tools check format"
+
+[tasks.build]
+description = "Проверить типы TypeScript и собрать бэкенд и фронтенд"
+run = "docker compose run --rm --build tools check build"
+
+[tasks.check]
+description = "Проверить генерацию API, качество кода, тесты и сборку"
+run = "docker compose run --rm --build tools check"

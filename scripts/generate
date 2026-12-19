@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+spec=api/openapi.yaml
+server=backend/internal/api/generated.go
+sdk=frontend/src/api/generated
+
+generate_into() {
+  local out=$1
+  mkdir -p "$out/api" "$out/$(dirname "$server")"
+  cp api/package.json api/tspconfig.yaml "$out/api/"
+  find api -name node_modules -prune -o -name '*.tsp' -exec cp --parents -t "$out" {} +
+  ln -s /opt/typespec/node_modules "$out/node_modules"
+
+  echo "Compiling TypeSpec..."
+  tsp compile "$out/api"
+
+  echo "Validating OpenAPI..."
+  openapi-generator-cli validate -i "$out/$spec"
+
+  echo "Generating Go server code..."
+  oapi-codegen -config api/oapi-codegen.yaml -o "$out/$server" "$out/$spec"
+
+  echo "Generating TypeScript SDK..."
+  openapi-generator-cli generate -c api/openapi-generator.yaml -i "$out/$spec" -o "$out/$sdk"
+  rm -rf "$out/$sdk/.openapi-generator" "$out/$sdk/.openapi-generator-ignore"
+  # Шаблоны typescript-fetch оставляют пробелы и пустые строки в конце файлов.
+  find "$out/$sdk" -name '*.ts' -exec sed -i 's/[[:blank:]]*$//; ${/^$/d;}' {} +
+
+  for file in "$spec" "$server" "$sdk/index.ts" "$sdk/runtime.ts" "$sdk/apis/index.ts" "$sdk/models/index.ts"; do
+    if [[ ! -s "$out/$file" ]]; then
+      echo "Missing or empty generated file: $file" >&2
+      exit 1
+    fi
+  done
+}
+
+if (( $# > 1 )) || [[ $# == 1 && $1 != --check ]]; then
+  echo "Usage: generate [--check]" >&2
+  exit 2
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+generate_into "$tmp"
+
+if [[ ${1:-} == --check ]]; then
+  stale=false
+  for path in "$spec" "$server" "$sdk"; do
+    diff -ru --no-dereference "$path" "$tmp/$path" || stale=true
+  done
+  if [[ $stale == true ]]; then
+    echo "Generated API is out of date. Run 'mise run generate' or 'docker compose run --rm --build tools generate'." >&2
+    exit 1
+  fi
+  echo "Generated API is up to date."
+else
+  echo "Updating generated files..."
+  mkdir -p "$(dirname "$server")" "$(dirname "$sdk")"
+  cp "$tmp/$spec" "$spec"
+  cp "$tmp/$server" "$server"
+  rm -rf "$sdk"
+  cp -R "$tmp/$sdk" "$sdk"
+  echo "API generation completed successfully."
+fi

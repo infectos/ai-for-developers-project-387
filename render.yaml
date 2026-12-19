@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: calendar-calls
+    runtime: docker
+    plan: free
+    region: frankfurt
+    numInstances: 1
+    repo: https://github.com/infectos/ai-for-developers-project-387
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeployTrigger: "off"
