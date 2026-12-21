@@ -64,42 +64,16 @@ jobs:
           ref: ${{ steps.target.outputs.base }}
           persist-credentials: false
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.target.outputs.base
-        with:
-          node-version: 24
-          package-manager-cache: false
-
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         if: steps.target.outputs.base
         with:
           install: false
           cache: false
 
-      - name: Install OpenCode and project skills
+      - uses: ./.github/actions/setup-opencode
         if: steps.target.outputs.base
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSLo opencode.tgz https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.5.1.tgz
-          echo '534346e687d5b1c327a19a036acf4d51f67ee9d0dcdba4e6d72841069711d8b8a8b5e2f3cb87722a3c585454c58d2d148a7aa228b9f48897db0f31b85d438d8e  opencode.tgz' | sha512sum -c -
-          tar -xzf opencode.tgz package/bin/opencode
-          export PATH="$RUNNER_TEMP/package/bin:$PATH"
-          echo "$RUNNER_TEMP/package/bin" >> "$GITHUB_PATH"
-          cd "$GITHUB_WORKSPACE"
-          mkdir -p ~/.agents/skills
-          cp -R .agents/skills/. ~/.agents/skills/
-          # Сервис отвечает на первые запросы ещё до окончания загрузки скиллов.
-          for _ in {1..10}; do
-            if opencode api skill.list --param "location[directory]=$PWD" | jq -e '
-              ["to-spec", "to-tickets", "implement-spec"] - [.data[].id] == []
-            '; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "OpenCode did not load the project skills" >&2
-          exit 1
+        with:
+          skills: '["to-spec", "to-tickets", "implement-spec"]'
 
       - name: Run OpenCode
         id: run
