@@ -114,6 +114,8 @@ case "$#:${1-}" in
     (cd "$tmp/frontend" && vite build)
     export PLAYWRIGHT_JSON_OUTPUT_FILE=/evidence/results.json
     browser --trace on --output /evidence/traces --reporter=list,json
+    test -s /evidence/results.json
+    test -n "$(find /evidence/traces -name trace.zip -print -quit)"
     ;;
   0:)
     echo "==> generate-check"

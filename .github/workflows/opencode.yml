@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.target.outputs.item == 'issue' || steps.budget.outputs.allowed == 'true'
         with:
-          ref: ${{ steps.target.outputs.base }}
+          ref: ${{ steps.target.outputs.item == 'pr' && env.DEFAULT_BRANCH || steps.target.outputs.base }}
           persist-credentials: false
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -91,6 +91,13 @@ jobs:
         if: steps.target.outputs.item == 'issue' || steps.budget.outputs.allowed == 'true'
         with:
           skills: '["to-spec", "to-tickets", "implement-spec"]'
+
+      # Не исполняем локальный action установки из ветки PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.budget.outputs.allowed == 'true'
+        with:
+          ref: ${{ steps.target.outputs.base }}
+          persist-credentials: false
 
       - name: Prepare request
         if: steps.target.outputs.item == 'issue' || steps.budget.outputs.allowed == 'true'
