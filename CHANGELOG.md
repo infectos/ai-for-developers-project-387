@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.1](https://github.com/infectos/ai-for-developers-project-387/compare/v1.0.0...v1.0.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **ci:** исправлены права и запуск OpenCode в GitHub Actions ([80cfbf3](https://github.com/infectos/ai-for-developers-project-387/commit/80cfbf33b25eb2d7b29a467df0ce02e722e236d0))
+* **ci:** исправлены права и запуск OpenCode в GitHub Actions ([01caa96](https://github.com/infectos/ai-for-developers-project-387/commit/01caa96d5ca75931643f69ad81204a4c7a2e3a59)), refs [#1](https://github.com/infectos/ai-for-developers-project-387/issues/1)
+
 ## 1.0.0 (2026-12-19)
 
 
