@@ -255,7 +255,11 @@ jobs:
                 echo "Использовано попыток — $USED из 3"
               fi
               echo
-              echo "SHA — $sha"
+              echo "Актуальный SHA — $sha"
+              if [[ -n $BASE && $BASE != "$sha" ]]; then
+                echo
+                echo "SHA при запуске команды — $BASE"
+              fi
               echo
               echo "[Журнал запуска]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT)"
             } > "$reply"

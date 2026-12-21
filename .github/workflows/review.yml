@@ -75,13 +75,25 @@ jobs:
 
           const commits = execFileSync('git', ['log', '--format=%H %B', `${pr.base.sha}..${sha}`], options)
           const refs = new Set()
-          for (const match of `${pr.body}\n${commits}`.matchAll(/(?:^|\s|\[|\()#(\d+)\b|\/issues\/(\d+)\b/g)) {
-            refs.add(match[1] ?? match[2])
+          const text = `${pr.body ?? ''}\n${commits}`.replace(/`[^`]*`/g, '')
+          const prefix = `https://github.com/${repo}/issues/`
+          for (const match of text.matchAll(/https?:\/\/[^\s)>\]]+|(?:^|[\s\[(])#(\d+)\b/g)) {
+            const url = match[0]
+            if (match[1]) refs.add(match[1])
+            else if (url.startsWith(prefix)) {
+              const number = url.slice(prefix.length).match(/^\d+\b/)
+              if (number) refs.add(number[0])
+            }
           }
           const issues = []
           for (const number of refs) {
-            const { title, body, html_url } = api(`issues/${number}`)
-            issues.push({ number, title, body, url: html_url, comments: list(`issues/${number}/comments`).map(comment) })
+            try {
+              const { title, body, html_url } = api(`issues/${number}`)
+              issues.push({ number, title, body, url: html_url, comments: list(`issues/${number}/comments`).map(comment) })
+            } catch (error) {
+              if (!error.stderr?.includes('HTTP 404')) throw error
+              issues.push({ number, unavailable: 'HTTP 404' })
+            }
           }
 
           const checks = api(`commits/${sha}/check-runs?per_page=100`).check_runs
