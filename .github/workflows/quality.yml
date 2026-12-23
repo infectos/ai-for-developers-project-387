@@ -28,3 +28,74 @@ jobs:
 
       - name: Build and smoke-test the production image
         run: scripts/check-image
+
+  browser-head:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Verify checked out commit
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/browser"
+          git rev-parse HEAD | tee "$RUNNER_TEMP/browser/SHA"
+          test "$(cat "$RUNNER_TEMP/browser/SHA")" = "$HEAD_SHA"
+
+      - uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
+        with:
+          version: v5.1.4
+
+      - name: Record Chromium traces
+        run: docker compose run --rm --build -T -v "$RUNNER_TEMP/browser:/evidence" tools check browser
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: browser-${{ github.event.pull_request.head.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/browser
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-links:
+    needs: [check, browser-head]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' &&
+      github.repository == 'infectos/ai-for-developers-project-387' &&
+      github.event.pull_request.user.login == 'infectos' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor == 'infectos' && github.triggering_actor == 'infectos'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: write
+    steps:
+      - name: Link checks for the current PR head
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          links=$(gh api "$repo/actions/runs/$GITHUB_RUN_ID/jobs" --jq '
+            .jobs[] | select(.name == "check" or .name == "browser-head")
+            | "- [\(.name)](\(.html_url)) — \(.conclusion)"')
+          test -n "$links"
+          gh api "$repo/pulls/$NUMBER" | jq --arg sha "$HEAD_SHA" --arg links "$links" '
+            select(.state == "open" and .head.sha == $sha)
+            | select((.body // "") | contains("## Проверки"))
+            | {body: (.body | gsub("\\r"; "")
+              | sub("\\n*<!-- quality:start -->.*?<!-- quality:end -->"; ""; "m")
+              | . + "\n\n<!-- quality:start -->\n**CI для `\($sha)`**\n\n\($links)\n<!-- quality:end -->")}
+          ' > "$RUNNER_TEMP/update.json"
+          if [[ -s "$RUNNER_TEMP/update.json" ]]; then
+            gh api --silent -X PATCH "$repo/pulls/$NUMBER" --input "$RUNNER_TEMP/update.json"
+          fi

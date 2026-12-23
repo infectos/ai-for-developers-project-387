@@ -87,8 +87,14 @@ build() {
   fi
 }
 
+browser() {
+  echo "==> Playwright (Chromium)"
+  go -C backend build -tags=e2e -o "$tmp/server" ./cmd/server
+  (cd "$tmp/frontend" && playwright test "$@")
+}
+
 usage() {
-  echo "Usage: check [lint|format|build|pre-commit]" >&2
+  echo "Usage: check [lint|format|build|browser|pre-commit]" >&2
   exit 2
 }
 
@@ -103,19 +109,27 @@ case "$#:${1-}" in
     typecheck
     build
     ;;
+  1:browser)
+    typecheck
+    (cd "$tmp/frontend" && vite build)
+    export PLAYWRIGHT_JSON_OUTPUT_FILE=/evidence/results.json
+    browser --trace on --output /evidence/traces --reporter=list,json
+    test -s /evidence/results.json
+    test -n "$(find /evidence/traces -name trace.zip -print -quit)"
+    ;;
   0:)
     echo "==> generate-check"
     scripts/generate-check
     pre_commit
     typecheck
+    echo "==> GitHub Actions tests"
+    node --test scripts/ci/*.test.mjs
     echo "==> go test"
     go -C backend test -count=1 ./...
     echo "==> frontend tests"
     (cd "$tmp/frontend" && npm test)
     build
-    echo "==> Playwright (Chromium)"
-    go -C backend build -tags=e2e -o "$tmp/server" ./cmd/server
-    (cd "$tmp/frontend" && playwright test)
+    browser
     ;;
   *) usage ;;
 esac

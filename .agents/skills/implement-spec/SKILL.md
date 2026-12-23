@@ -18,6 +18,15 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 **Implementer subagents** should be run in the background where possible for maximum concurrency.
 
+## OpenCode in GitHub Actions
+
+When running in this project's OpenCode workflow, apply these overrides to steps 3, 6 and 8.
+
+- Use the integration branch already checked out by the workflow. Do not push, open a draft, edit a PR or close issues.
+- Follow the dependency order in docs/agents/issue-tracker.md. An in-scope blocker is satisfied once its changes are integrated and verified on this branch. For spec #6, verify #7 before starting #8. External blockers must still be closed.
+- Keep the TDD evidence for each ticket. Run code-review on the whole integration branch against the starting commit and run mise run check after fixes. Include Refs lines according to AGENTS.md.
+- Return the completed .github/pull_request_template.md as the final answer in Russian. Include the approval URL and a separate Closes line per issue to resolve on merge. The publish job pushes and opens the PR.
+
 ## Steps
 
 1. Read the spec and tickets to understand the task graph.
