@@ -68,7 +68,36 @@ test('implementation may close several tasks', t => {
   assert.ok(result.pushed && result.created)
 })
 
-for (const example of ['<!--\nCloses #7\n-->', '```text\nCloses #7\n```', '~~~\nCloses #7\n~~~', '    Closes #7', 'Closes #0']) {
+for (const links of [
+  'Closes #7 <!-- подтверждено -->',
+  '<!-- задача --> Closes #7',
+  '<!-- начало --> Closes #7 <!-- конец -->',
+  '<!-- первая строка\nвторая строка --> Closes #7',
+  'Closes #7 <!-- первая строка\nвторая строка -->',
+]) {
+  test(`keep a closing reference outside comments: ${JSON.stringify(links)}`, t => {
+    const result = publish(t, links)
+    assert.equal(result.status, 0, result.stderr)
+    assert.ok(result.pushed && result.created)
+  })
+}
+
+test('keep section text beside a template comment', t => {
+  const result = publish(t, 'Closes #7', undefined, { risk: 'Малый <!-- подробнее в CI -->' })
+  assert.equal(result.status, 0, result.stderr)
+})
+
+for (const example of [
+  '<!-- Closes #7 -->',
+  'Описание <!-- Closes #7 -->',
+  '<!--\nCloses #7\n-->',
+  'Closes <!-- первая строка\nвторая строка --> #7',
+  'Clo<!-- скрытый текст -->ses #7',
+  '```text\nCloses #7\n```',
+  '~~~\nCloses #7\n~~~',
+  '    Closes #7',
+  'Closes #0',
+]) {
   test(`ignore invalid closing reference ${JSON.stringify(example)}`, t => {
     const result = publish(t, example)
     assert.equal(result.pushed, false)

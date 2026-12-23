@@ -7,21 +7,28 @@ const required = ['Связанные задачи', 'Согласование',
 function* prose(body) {
   let fence
   let comment = false
-  for (const line of body.split(/\r?\n/)) {
+  for (let line of body.split(/\r?\n/)) {
     if (fence) {
       if (fence.test(line)) fence = undefined
       continue
     }
-    if (comment || line.includes('<!--')) {
-      comment = line.lastIndexOf('-->') <= line.lastIndexOf('<!--')
-      continue
+    if (comment) {
+      const end = line.indexOf('-->')
+      if (end === -1) continue
+      line = line.slice(end + 3)
+      comment = false
     }
+    if (/^( {4}| *\t)/.test(line)) continue
+    line = line.replace(/<!--.*?(-->|$)/g, (_, end) => {
+      comment = !end
+      return ' '
+    })
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1]
     if (marker) {
       fence = new RegExp(`^ {0,3}${marker[0]}{${marker.length},}\\s*$`)
       continue
     }
-    if (!/^( {4}| *\t)/.test(line)) yield line
+    yield line
   }
 }
 
