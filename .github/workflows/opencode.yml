@@ -40,7 +40,7 @@ jobs:
       base: ${{ steps.target.outputs.base }}
       branch: ${{ steps.target.outputs.branch }}
       item: ${{ steps.target.outputs.item }}
-      reason: ${{ steps.budget.outputs.allowed == 'false' && 'limit_exhausted' || steps.run.outputs.reason }}
+      reason: ${{ steps.access.outputs.reason || steps.run.outputs.reason }}
       used: ${{ steps.admit.outputs.used || steps.budget.outputs.used }}
       changed: ${{ steps.run.outputs.changed }}
     steps:
@@ -75,32 +75,49 @@ jobs:
             -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/budget.mjs"
           node "$RUNNER_TEMP/budget.mjs"
 
+      - name: Check model access
+        id: access
+        if: steps.target.outputs.item
+        env:
+          ITEM: ${{ steps.target.outputs.item }}
+          BUDGET: ${{ steps.budget.outputs.allowed }}
+          HAS_KEY: ${{ secrets.OPENCODE_API_KEY != '' }}
+        run: |
+          if [[ $ITEM == pr && $BUDGET == false ]]; then
+            echo "reason=limit_exhausted" >> "$GITHUB_OUTPUT"
+          elif [[ $HAS_KEY != true || ( $ITEM == pr && $BUDGET != true ) ]]; then
+            echo "reason=infra" >> "$GITHUB_OUTPUT"
+            exit 1
+          else
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.target.outputs.item == 'issue' || steps.budget.outputs.allowed == 'true'
+        if: steps.access.outputs.allowed == 'true'
         with:
           ref: ${{ steps.target.outputs.item == 'pr' && env.DEFAULT_BRANCH || steps.target.outputs.base }}
           persist-credentials: false
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        if: steps.target.outputs.item == 'issue' || steps.budget.outputs.allowed == 'true'
+        if: steps.access.outputs.allowed == 'true'
         with:
           install: false
           cache: false
 
       - uses: ./.github/actions/setup-opencode
-        if: steps.target.outputs.item == 'issue' || steps.budget.outputs.allowed == 'true'
+        if: steps.access.outputs.allowed == 'true'
         with:
           skills: '["to-spec", "to-tickets", "implement-spec"]'
 
       # Не исполняем локальный action установки из ветки PR.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.budget.outputs.allowed == 'true'
+        if: steps.target.outputs.item == 'pr' && steps.access.outputs.allowed == 'true'
         with:
           ref: ${{ steps.target.outputs.base }}
           persist-credentials: false
 
       - name: Prepare request
-        if: steps.target.outputs.item == 'issue' || steps.budget.outputs.allowed == 'true'
+        if: steps.access.outputs.allowed == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -126,14 +143,14 @@ jobs:
       # Имя шага используется в scripts/ci/budget.mjs для всех попыток, включая отменённые.
       - name: Admit PR model
         id: admit
-        if: steps.budget.outputs.allowed == 'true'
+        if: steps.target.outputs.item == 'pr' && steps.access.outputs.allowed == 'true'
         env:
           USED: ${{ steps.budget.outputs.used }}
         run: echo "used=$((USED + 1))" >> "$GITHUB_OUTPUT"
 
       - name: Run OpenCode
         id: run
-        if: steps.target.outputs.item == 'issue' || steps.admit.outputs.used
+        if: steps.access.outputs.allowed == 'true' && (steps.target.outputs.item == 'issue' || steps.admit.outputs.used)
         shell: bash
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -169,7 +186,7 @@ jobs:
           echo "reason=" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.target.outputs.item == 'issue' || steps.budget.outputs.allowed == 'true'
+        if: steps.access.outputs.allowed == 'true'
         with:
           name: opencode-result
           overwrite: true
@@ -214,13 +231,7 @@ jobs:
           git fetch "$result/changes.bundle" HEAD
           git merge-base --is-ancestor HEAD FETCH_HEAD
           if [[ $ITEM == issue ]]; then
-            for section in 'Связанные задачи' 'Согласование' 'Проверки' 'Риск' 'Откат'; do
-              awk -v heading="## $section" '
-                /^## / { active = ($0 == heading); next }
-                active && /[^[:space:]]/ && !/^[[:space:]]*<!--/ { filled = 1 }
-                END { exit !filled }
-              ' "$result/reply.md" || { echo "Не заполнен раздел «$section»" >&2; exit 1; }
-            done
+            node scripts/ci/validate-pr.mjs "$result/reply.md"
           fi
           git push origin "FETCH_HEAD:refs/heads/$BRANCH"
           if [[ $ITEM == issue ]]; then
