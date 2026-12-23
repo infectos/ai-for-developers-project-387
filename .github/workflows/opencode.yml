@@ -224,6 +224,7 @@ jobs:
         if: needs.agent.result == 'success' && needs.agent.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+          ISSUES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH: ${{ needs.agent.outputs.branch }}
           ITEM: ${{ needs.agent.outputs.item }}
         run: |
@@ -231,7 +232,7 @@ jobs:
           git fetch "$result/changes.bundle" HEAD
           git merge-base --is-ancestor HEAD FETCH_HEAD
           if [[ $ITEM == issue ]]; then
-            node scripts/ci/validate-pr.mjs "$result/reply.md"
+            GH_TOKEN="$ISSUES_TOKEN" node scripts/ci/validate-pr.mjs "$result/reply.md"
           fi
           git push origin "FETCH_HEAD:refs/heads/$BRANCH"
           if [[ $ITEM == issue ]]; then

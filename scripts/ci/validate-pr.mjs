@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
 const required = ['Связанные задачи', 'Согласование', 'Проверки', 'Риск', 'Откат']
@@ -24,7 +25,21 @@ function* prose(body) {
   }
 }
 
-function validate(body, request) {
+function implementsSpec(current) {
+  const mentionsSkill = body => /\bimplement-spec\b/i.test(body)
+  if (mentionsSkill(current.body)) return true
+
+  // The workflow already authenticated the command author. Ignore later commands on reruns.
+  const { GITHUB_REPOSITORY, NUMBER } = process.env
+  const history = execFileSync('gh', [
+    'api', '--paginate', '--slurp', `repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/comments?per_page=100`,
+  ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
+  return JSON.parse(history).flat().some(({ id, user, body }) =>
+    id < current.id && user?.login === current.user.login &&
+    /^\/(oc|opencode)(\s|$)/.test(body) && mentionsSkill(body))
+}
+
+function validate(body, current) {
   const sections = new Map()
   let lines
   for (const line of prose(body)) {
@@ -41,7 +56,7 @@ function validate(body, request) {
   const links = sections.get('Связанные задачи')
   const closes = links.some(line => /^Closes #[1-9]\d*$/.test(line))
   const preparatory = links.some(line => /^Задачи не закрываются — \S/.test(line))
-  if (preparatory && (closes || /\bimplement-spec\b/i.test(request))) {
+  if (preparatory && (closes || implementsSpec(current))) {
     throw new Error('Для реализации укажите Closes #N без отказа от закрытия задач')
   }
   if (!closes && !preparatory) {
@@ -51,7 +66,7 @@ function validate(body, request) {
 
 const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
 try {
-  validate(readFileSync(process.argv[2], 'utf8'), event.comment.body)
+  validate(readFileSync(process.argv[2], 'utf8'), event.comment)
 } catch (error) {
   console.error(error.message)
   process.exitCode = 1

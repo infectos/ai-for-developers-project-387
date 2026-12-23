@@ -20,9 +20,11 @@ function runner(t) {
   }
 }
 
-function publish(t, links, request = '/oc implement-spec #6', risk = 'Малый') {
+function publish(t, links, request = '/oc implement-spec #6', { risk = 'Малый', history = [[]] } = {}) {
   const { dir, run } = runner(t)
-  writeFileSync(`${dir}/event`, JSON.stringify({ comment: { body: request } }))
+  const comment = { id: 200, user: { login: 'infectos' }, body: request }
+  writeFileSync(`${dir}/event`, JSON.stringify({ comment }))
+  if (history) writeFileSync(`${dir}/comments`, JSON.stringify(history))
   mkdirSync(`${dir}/result`)
   writeFileSync(`${dir}/result/reply.md`, `## Связанные задачи
 Refs #4
@@ -37,8 +39,18 @@ ${risk}
 git revert
 `)
   writeFileSync(`${dir}/git`, '#!/bin/bash\nif [[ $1 == push ]]; then touch "$RUNNER_TEMP/pushed"; fi\n', { mode: 0o755 })
-  writeFileSync(`${dir}/gh`, '#!/bin/bash\ntouch "$RUNNER_TEMP/created"\n', { mode: 0o755 })
-  const result = run('Push commits and open or update the PR', { ITEM: 'issue', BRANCH: 'work' })
+  writeFileSync(`${dir}/gh`, `#!/bin/bash
+case "$*" in
+  "api "*--paginate*--slurp*repos/org/project/issues/4/comments*)
+    [[ $GH_TOKEN == issues ]] || exit 1
+    cat "$RUNNER_TEMP/comments" ;;
+  "pr create "*) touch "$RUNNER_TEMP/created" ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 })
+  const result = run('Push commits and open or update the PR', {
+    ITEM: 'issue', BRANCH: 'work', GITHUB_REPOSITORY: 'org/project', NUMBER: '4', ISSUES_TOKEN: 'issues',
+  })
   return { ...result, pushed: existsSync(`${dir}/pushed`), created: existsSync(`${dir}/created`) }
 }
 
@@ -65,7 +77,7 @@ for (const example of ['<!--\nCloses #7\n-->', '```text\nCloses #7\n```', '~~~\n
 }
 
 test('a section containing only a template comment is empty', t => {
-  const result = publish(t, 'Closes #7', undefined, '<!-- Оценить -->')
+  const result = publish(t, 'Closes #7', undefined, { risk: '<!-- Оценить -->' })
   assert.equal(result.pushed, false)
   assert.match(result.stderr, /Риск/)
 })
@@ -86,6 +98,42 @@ test('implement-spec cannot opt out of closing issues', t => {
   const result = publish(t, reason, '/oc запусти скилл implement-spec для #6')
   assert.equal(result.pushed, false)
   assert.match(result.stderr, /Closes/)
+})
+
+test('a short reply after implement-spec still requires Closes before push', t => {
+  const history = [[
+    { id: 10, user: { login: 'infectos' }, body: '/oc запусти implement-spec для #6' },
+    { id: 11, user: { login: 'github-actions[bot]' }, body: 'Продолжать?' },
+  ]]
+  const result = publish(t, reason, '/oc да', { history })
+  assert.equal(result.pushed, false)
+  assert.equal(result.created, false)
+  assert.match(result.stderr, /Closes/)
+})
+
+test('a previous /opencode on another page requires Closes and accepts a valid reply', t => {
+  const history = [[{ id: 1, user: { login: 'infectos' }, body: '/oc triage' }], [
+    { id: 110, user: { login: 'infectos' }, body: '/opencode /implement-spec #6' },
+  ]]
+  assert.match(publish(t, reason, '/oc да', { history }).stderr, /Closes/)
+  const result = publish(t, 'Closes #7', '/oc да', { history })
+  assert.ok(result.pushed && result.created)
+})
+
+test('only earlier commands from the owner affect a preparatory PR', t => {
+  const history = [[
+    { id: 1, user: { login: 'someone' }, body: '/oc implement-spec' },
+    { id: 2, user: { login: 'github-actions[bot]' }, body: '/oc implement-spec' },
+    { id: 3, user: { login: 'infectos' }, body: 'Позже запущу /oc implement-spec' },
+    { id: 201, user: { login: 'infectos' }, body: '/oc implement-spec' },
+  ]]
+  assert.ok(publish(t, reason, '/oc да', { history }).created)
+})
+
+test('a failed history request cannot grant the preparatory exception', t => {
+  const result = publish(t, reason, '/oc да', { history: null })
+  assert.notEqual(result.status, 0)
+  assert.ok(!result.pushed && !result.created)
 })
 
 for (const [item, budget, key, expected] of [
