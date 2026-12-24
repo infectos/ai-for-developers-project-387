@@ -64,7 +64,8 @@ test('live sends failed checks to OpenCode and publishes one labelled issue and 
   const { run, read, writes, stub } = fixture(t)
   run('prepare')
   assert.deepEqual(read('context').failures.map(a => a.id), [id])
-  stub('opencode', `cat >/dev/null; echo '${JSON.stringify({ type: 'text', part: { text: JSON.stringify(answer) } })}'`)
+  stub('opencode', `grep -F 'Допустимые значения id: ["meta-description"]' >/dev/null
+    echo '${JSON.stringify({ type: 'text', part: { text: JSON.stringify(answer) } })}'`)
   run('Analyze Lighthouse report')
   run('publish')
   const [issue, log] = writes()
@@ -186,6 +187,10 @@ test('health, Lighthouse, missing artifacts, malformed reports, model and GitHub
     write('result', bad)
     run('publish', false)
   }
+  run('prepare')
+  const invalid = { ...answer, id: 'ID проверки' }
+  stub('opencode', `cat >/dev/null; echo '${JSON.stringify({ type: 'text', part: { text: JSON.stringify(invalid) } })}'`)
+  run('Analyze Lighthouse report', false)
   stub('opencode', 'cat >/dev/null; echo \'{"type":"error"}\'')
   run('Analyze Lighthouse report', false)
   write('result', answer)

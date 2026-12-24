@@ -32,6 +32,10 @@ function saveResult() {
   }
   if (!reply) throw new Error('Empty OpenCode response')
   const result = JSON.parse(reply.replace(/^```(?:json)?|```$/g, ''))
+  const { failures } = JSON.parse(readFileSync(`${dir}/context.json`))
+  if (failures.length ? !failures.some(a => a.id === result.id) : result.id !== null) {
+    throw new Error('OpenCode returned an unknown audit ID')
+  }
   writeFileSync(`${dir}/result.json`, JSON.stringify(result))
 }
 
