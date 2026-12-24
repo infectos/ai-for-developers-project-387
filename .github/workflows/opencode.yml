@@ -29,7 +29,8 @@ jobs:
       (startsWith(github.event.comment.body, '/oc') ||
        startsWith(github.event.comment.body, '/opencode'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # История команд issue становится доступна после старта задания.
+    timeout-minutes: ${{ github.event.issue && !github.event.issue.pull_request && 70 || 20 }}
     permissions:
       actions: read
       contents: read
@@ -157,10 +158,15 @@ jobs:
           OPENCODE_CONFIG_CONTENT: '{"permissions":[{"action":"question","resource":"*","effect":"deny"}]}'
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE: ${{ steps.target.outputs.base }}
+          ITEM: ${{ steps.target.outputs.item }}
         run: |
           result="$RUNNER_TEMP/result"
+          limit=15m
+          if [[ $ITEM == issue ]]; then
+            limit=$(node scripts/ci/issue-timeout.mjs)
+          fi
           echo "reason=agent_failed" >> "$GITHUB_OUTPUT"
-          timeout -k 10s 15m opencode run --standalone --auto --archived \
+          timeout -k 10s "$limit" opencode run --standalone --auto --archived \
             --model opencode/deepseek-v4.1-flash --format json \
             < "$RUNNER_TEMP/request" > "$RUNNER_TEMP/events" || {
               status=$?

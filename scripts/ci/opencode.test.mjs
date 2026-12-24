@@ -20,6 +20,49 @@ function runner(t) {
   }
 }
 
+// Record the actual timeout passed by the workflow without contacting the model.
+function runUntilTimeout(t, body, { item = 'issue', comments = [] } = {}) {
+  const { dir, run } = runner(t)
+  const comment = { id: 200, user: { login: 'infectos' }, body }
+  writeFileSync(`${dir}/event`, JSON.stringify({ comment }))
+  writeFileSync(`${dir}/discussion.json`, JSON.stringify({ comments }))
+  writeFileSync(`${dir}/request`, 'Test request')
+  writeFileSync(`${dir}/timeout`, '#!/bin/bash\necho "$3" > "$RUNNER_TEMP/limit"\nexit 124\n', { mode: 0o755 })
+  const result = run('Run OpenCode', { ITEM: item })
+  assert.equal(result.status, 124, result.stderr)
+  assert.match(readFileSync(`${dir}/output`, 'utf8'), /reason=timeout\n$/)
+  return readFileSync(`${dir}/limit`, 'utf8').trim()
+}
+
+test('issue #4 allows an hour for implement-spec and still reports a timeout', t => {
+  const body = '/oc Запусти скилл implement-spec для согласованной\nспецификации #6 и связанных тикетов #7 и #8.'
+  assert.equal(runUntilTimeout(t, body), '60m')
+})
+
+const earlier = { author: 'infectos', body: '/opencode /implement-spec #6', url: 'https://github.com/org/project/issues/4#issuecomment-100' }
+
+test('a confirmation continuing implement-spec gets an hour', t => {
+  const comments = [earlier, { author: 'github-actions', body: 'Продолжать?', url: '#issuecomment-110' }]
+  assert.equal(runUntilTimeout(t, '/oc да', { comments }), '60m')
+})
+
+test('ordinary issue commands retain 15 minutes even after implementation', t => {
+  assert.equal(runUntilTimeout(t, '/oc проверь документацию', { comments: [earlier] }), '15m')
+})
+
+test('other authors, plain text and later comments cannot extend the timeout', t => {
+  const comments = [
+    { ...earlier, author: 'other' },
+    { ...earlier, body: 'Позже запущу implement-spec' },
+    { ...earlier, url: '#issuecomment-301' },
+  ]
+  assert.equal(runUntilTimeout(t, '/oc да', { comments }), '15m')
+})
+
+test('PR commands retain 15 minutes even when they mention implement-spec', t => {
+  assert.equal(runUntilTimeout(t, '/oc проверь implement-spec', { item: 'pr' }), '15m')
+})
+
 function publish(t, links, request = '/oc implement-spec #6', { risk = 'Малый', history = [[]] } = {}) {
   const { dir, run } = runner(t)
   const comment = { id: 200, user: { login: 'infectos' }, body: request }
