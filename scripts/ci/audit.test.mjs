@@ -23,7 +23,7 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const dir = `${root}/lighthouse`
   mkdirSync(dir)
-  const env = { PATH: `${root}:${process.env.PATH}`, RUNNER_TEMP: root, APP_URL: url,
+  const env = { PATH: `${root}:${process.env.PATH}`, RUNNER_TEMP: root, APP_URL: url, ARTIFACT_URL: 'https://example.org/artifacts/42',
     GITHUB_WORKSPACE: process.cwd(), GITHUB_REPOSITORY: 'owner/calendar', GITHUB_RUN_ID: '456', GITHUB_SERVER_URL: 'https://github.com',
     AUDIT_ISSUE_NUMBER: '22', MODE: 'live', SOURCE_RUN: '123' }
   const write = (name, data) => writeFileSync(`${dir}/${name}.json`, JSON.stringify(data))
@@ -69,6 +69,8 @@ test('live sends failed checks to OpenCode and publishes one labelled issue and 
   run('publish')
   const [issue, log] = writes()
   assert.deepEqual(issue.labels, ['needs-triage'])
+  assert.ok(issue.body.includes('https://example.org/artifacts/42'))
+  assert.ok(log.body.includes('https://example.org/artifacts/42'))
   assert.match(issue.body, /<!-- lighthouse:example.org\/:meta-description -->/)
   for (const text of [url, answer.problem, answer.fix, 'score 0', '/actions/runs/456']) assert.ok(issue.body.includes(text))
   assert.equal(log.path, 'repos/owner/calendar/issues/22/comments')
@@ -180,4 +182,30 @@ test('health, Lighthouse, missing artifacts, malformed reports, model and GitHub
   run('prepare', false)
   run('publish', false)
   assert.deepEqual(writes(), [])
+})
+
+test('replay remembers the original semantic match even without a marker in the issue', t => {
+  const { run, write, writes, env, read } = fixture(t)
+  const data = report()
+  data.audits.other.score = 0.4
+  write('page.report', data)
+  write('issues', [[journal, { number: 77, title: 'Описание для поисковиков', body: 'Нужно заполнить description' }]])
+  write('result', { ...answer, duplicate: 77 })
+  run('publish')
+  assert.equal(writes().length, 1)
+  assert.match(writes()[0].body, /issues\/77/)
+  env.MODE = 'replay'
+  env.SOURCE_RUN = env.GITHUB_RUN_ID
+  env.GITHUB_RUN_ID = '789'
+  run('publish', false)
+  write('comments', [[{ id: 91, user: { login: 'github-actions[bot]' }, body: writes()[0].body }]])
+  run('prepare')
+  assert.deepEqual(read('context').failures.map(a => a.id), [id])
+  write('result', { ...answer, id: 'other' })
+  run('publish', false)
+  write('result', answer)
+  run('publish')
+  assert.equal(writes().length, 2)
+  assert.equal(writes()[1].method, 'PATCH')
+  assert.match(writes()[1].body, /replay.*дубль не создан.*issues\/77/)
 })

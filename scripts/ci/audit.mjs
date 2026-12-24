@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const {
-  RUNNER_TEMP, APP_URL, MODE, SOURCE_RUN, AUDIT_ISSUE_NUMBER: journal,
+  RUNNER_TEMP, APP_URL, MODE, SOURCE_RUN, ARTIFACT_URL, AUDIT_ISSUE_NUMBER: journal,
   GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_SERVER_URL: server,
 } = process.env
 const dir = `${RUNNER_TEMP}/lighthouse`
@@ -11,7 +11,7 @@ const page = new URL(APP_URL)
 const prefix = '[Учебный аудит]'
 const warning = 'Учебный отчёт. Дефект приложения не подтверждён.'
 const summary = '<!-- lighthouse:journal -->'
-const report = `${dir}/page.report.json`
+const reportPath = `${dir}/page.report.json`
 
 function verifySource() {
   const source = JSON.parse(readFileSync(0))
@@ -38,7 +38,7 @@ function saveResult() {
 function demo() {
   const title = 'Отсутствует метаописание страницы'
   const id = 'meta-description'
-  writeFileSync(report, JSON.stringify({
+  writeFileSync(reportPath, JSON.stringify({
     demo: true, requestedUrl: APP_URL,
     categories: { seo: { score: 0, auditRefs: [{ id, weight: 1 }] } },
     audits: { [id]: { id, title, score: 0, scoreDisplayMode: 'binary' } },
@@ -61,7 +61,7 @@ function api(path, method, body) {
 }
 
 function readReport() {
-  const raw = readFileSync(report)
+  const raw = readFileSync(reportPath)
   const { requestedUrl, runtimeError, categories, audits, demo = false } = JSON.parse(raw)
   if (requestedUrl !== APP_URL || runtimeError || typeof demo !== 'boolean' ||
       (MODE !== 'replay' && demo !== (MODE === 'demo'))) throw new Error('Unexpected report')
@@ -98,12 +98,28 @@ function issues(demo) {
     (item.title.startsWith(prefix) || !!item.body?.includes('<!-- lighthouse-demo:')) === demo)
 }
 
+function journalComment() {
+  const comments = api(`issues/${journal}/comments?per_page=100`).flat()
+  return comments.find(c => c.user.login === 'github-actions[bot]' && c.body.startsWith(summary))
+}
+
+// При смысловом совпадении исходная задача не содержит ни маркера, ни хеша отчёта.
+function replay({ demo, failures, fingerprint }, items, comment) {
+  if (MODE !== 'replay' || !failures.length) return
+  const entry = comment?.body.split('\n').find(line => line.startsWith(`- [Запуск ${SOURCE_RUN}]`))
+  const match = entry?.match(/<!-- audit:([a-z0-9-]+):(\d+) -->$/)
+  const issue = match ? items.find(item => item.number === Number(match[2])) :
+    items.find(item => item.body?.includes(fingerprint))
+  const audit = failures.find(a => match ? a.id === match[1] : issue?.body.includes(marker(demo, a.id)))
+  if (!issue || !audit) throw new Error('Missing original finding for replay')
+  return { issue, audit }
+}
+
 function prepare() {
-  const { demo, scores, failures, fingerprint } = readReport()
+  const report = readReport()
+  const { demo, scores, failures } = report
   const items = issues(demo)
-  // Для идентичного отчёта повторно анализируем именно ту проверку, по которой открыли задачу.
-  const previous = MODE === 'replay' && items.find(item => item.body?.includes(fingerprint))
-  const selected = previous && failures.find(audit => previous.body.includes(marker(demo, audit.id)))
+  const selected = MODE === 'replay' && replay(report, items, journalComment())?.audit
   const candidates = items.map(({ number, title, state, body }) =>
     ({ number, title, state, body: body?.slice(0, 1200) }))
   writeFileSync(`${dir}/context.json`, JSON.stringify({
@@ -117,12 +133,14 @@ function prose(text) {
 }
 
 function publish() {
-  const { demo, scores, failures, fingerprint } = readReport()
+  const report = readReport()
+  const { demo, scores, failures, fingerprint } = report
   const { id, duplicate, problem, fix } = JSON.parse(readFileSync(`${dir}/result.json`))
   const items = issues(demo)
-  const comments = api(`issues/${journal}/comments?per_page=100`).flat()
-  const previous = comments.find(c => c.user.login === 'github-actions[bot]' && c.body.startsWith(summary))
+  const previous = journalComment()
+  const original = replay(report, items, previous)
   const runLink = `[Запуск ${run}](${server}/${repo}/actions/runs/${run})`
+  const artifact = `[Отчёт Lighthouse](${ARTIFACT_URL})`
   const mode = MODE === 'replay' ? `replay [из ${SOURCE_RUN}](${server}/${repo}/actions/runs/${SOURCE_RUN})` : MODE
   const results = Object.entries(scores).map(([name, value]) => `${name} ${value}`).join(', ')
   let outcome = 'Проваленных проверок нет.'
@@ -130,9 +148,8 @@ function publish() {
     const audit = failures.find(a => a.id === id)
     if (!audit) throw new Error('Expected a failed audit')
     const key = marker(demo, id)
-    const sameReport = MODE === 'replay' ? items.find(item => item.body?.includes(fingerprint)) : undefined
-    if (sameReport && !sameReport.body.includes(key)) throw new Error('Replay finding changed')
-    const existing = sameReport ?? items.find(item => item.body?.includes(key)) ??
+    if (original && original.audit.id !== id) throw new Error('Replay finding changed')
+    const existing = original?.issue ?? items.find(item => item.body?.includes(key)) ??
       items.find(item => item.number === duplicate)
     if (!existing && duplicate !== null) throw new Error('Unknown duplicate')
     const metrics = `${id} — score ${audit.score}${audit.displayValue ? ', ' + prose(audit.displayValue) : ''}`
@@ -142,15 +159,16 @@ function publish() {
       const body = [
         key, fingerprint, demo && warning, `[Календарь звонков](${APP_URL}) — главная страница проекта 386`,
         prose(problem), `Lighthouse · ${audit.category} · ${metrics}`, results,
-        `Предлагаемое исправление — ${prose(fix)}`, `${runLink} · артефакт lighthouse`,
+        `Предлагаемое исправление — ${prose(fix)}`, `${runLink} · ${artifact}`,
       ].filter(Boolean).join('\n\n')
       issue = api('issues', 'POST', { title, body, labels: ['needs-triage'] })
     }
     if (!Number.isInteger(issue.number)) throw new Error('Missing issue number')
     const status = existing ? 'Повтор, дубль не создан' : 'Создана задача'
     outcome = `${status} [#${issue.number}](${server}/${repo}/issues/${issue.number}). ${metrics}. ${prose(problem)}`
+    outcome += ` <!-- audit:${id}:${issue.number} -->`
   }
-  const entry = `- ${runLink} · ${mode} · ${demo ? warning + ' ' : ''}${results}. ${outcome}`
+  const entry = `- ${runLink} · ${artifact} · ${mode} · ${demo ? warning + ' ' : ''}${results}. ${outcome}`
   const history = previous?.body.split('\n').filter(line => line.startsWith('- ') && !line.includes(runLink)) ?? []
   const body = [summary, '### Последние аудиты Lighthouse', '', entry, ...history.slice(0, 19)].join('\n')
   if (previous) api(`issues/comments/${previous.id}`, 'PATCH', { body })
