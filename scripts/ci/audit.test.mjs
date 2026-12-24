@@ -77,6 +77,17 @@ test('live sends failed checks to OpenCode and publishes one labelled issue and 
   assert.match(log.body, /Создана задача.*issues\/31/)
 })
 
+test('Lighthouse details support keyed insight objects and lists of affected items', t => {
+  const { run, write, read } = fixture(t)
+  for (const items of [{ chains: { root: 'request' } }, [1, 2, 3, 4]]) {
+    const data = report()
+    data.audits[id].details = { items }
+    write('page.report', data)
+    run('prepare')
+    assert.deepEqual(JSON.parse(read('context').failures[0].details), Array.isArray(items) ? [1, 2, 3] : items)
+  }
+})
+
 test('closed exact or semantic matches on later pages update only the bot journal', t => {
   const { run, write, writes, read } = fixture(t)
   const match = { number: 5, title: 'Описание', state: 'closed' }
