@@ -148,10 +148,13 @@ jobs:
           совпавшего обращения в duplicate или null. Публикацию и проверку идентификатора
           выполнит воркфлоу. При demo явно укажи, что дефект приложения не подтверждён.
           Верни только JSON без Markdown. Пиши по-русски, без ссылок и упоминаний.
-          {"id":"ID проверки","problem":"конкретная проблема и её влияние","fix":"как исправить","duplicate":null}
+          Верни объект с четырьмя полями. В id дословно скопируй значение поля id
+          выбранной проверки из failures. В problem опиши проблему и её влияние,
+          в fix предложи исправление. Поле duplicate содержит целое число или null.
           Только если failures пуст, верни {"id":null}.
           PROMPT
             cat context.json
+            node -e 'console.log("\nДопустимые значения id:", JSON.stringify(require("./context.json").failures.map(a => a.id)))'
           } | opencode run --standalone --archived --model opencode/deepseek-v4.1-flash --format json |
             node "$GITHUB_WORKSPACE/scripts/ci/audit.mjs" result
 
