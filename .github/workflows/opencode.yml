@@ -221,6 +221,7 @@ jobs:
 
       # Не запускаем код агента и не переключаемся на его коммиты в этом job.
       - name: Push commits and open or update the PR
+        id: push
         if: needs.agent.result == 'success' && needs.agent.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
@@ -231,6 +232,13 @@ jobs:
           result="$RUNNER_TEMP/result"
           git fetch "$result/changes.bundle" HEAD
           git merge-base --is-ancestor HEAD FETCH_HEAD
+          # Проверяем всю новую историю, включая изменения с последующим откатом.
+          change=$(git rev-list --full-history -1 HEAD..FETCH_HEAD -- .github/workflows)
+          if [[ -n $change ]]; then
+            echo 'workflow_blocked=true' >> "$GITHUB_OUTPUT"
+            echo 'OpenCode не может публиковать изменения .github/workflows/' >&2
+            exit 1
+          fi
           if [[ $ITEM == issue ]]; then
             GH_TOKEN="$ISSUES_TOKEN" node scripts/ci/validate-pr.mjs "$result/reply.md"
           fi
@@ -247,6 +255,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REASON: ${{ needs.agent.outputs.reason }}
+          WORKFLOW_BLOCKED: ${{ steps.push.outputs.workflow_blocked }}
           USED: ${{ needs.agent.outputs.used }}
           BASE: ${{ needs.agent.outputs.base }}
           FAILED: ${{ job.status == 'failure' || needs.agent.result != 'success' }}
@@ -261,7 +270,12 @@ jobs:
             {
               echo 'Статус — нужен человек'
               echo
-              echo "Причина — ${REASON:-infra}"
+              if [[ $WORKFLOW_BLOCKED == true ]]; then
+                echo 'Причина — agent_failed'
+                echo 'Публикация отменена. Изменения .github/workflows/ должен внести владелец отдельно.'
+              else
+                echo "Причина — ${REASON:-infra}"
+              fi
               if [[ -n $USED ]]; then
                 echo
                 echo "Использовано попыток — $USED из 3"

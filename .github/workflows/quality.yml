@@ -84,18 +84,37 @@ jobs:
           NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          repo="repos/$GITHUB_REPOSITORY"
-          links=$(gh api "$repo/actions/runs/$GITHUB_RUN_ID/jobs" --jq '
-            .jobs[] | select(.name == "check" or .name == "browser-head")
-            | "- [\(.name)](\(.html_url)) — \(.conclusion)"')
-          test -n "$links"
-          gh api "$repo/pulls/$NUMBER" | jq --arg sha "$HEAD_SHA" --arg links "$links" '
-            select(.state == "open" and .head.sha == $sha)
-            | select((.body // "") | contains("## Проверки"))
-            | {body: (.body | gsub("\\r"; "")
-              | sub("\\n*<!-- quality:start -->.*?<!-- quality:end -->"; ""; "m")
-              | . + "\n\n<!-- quality:start -->\n**CI для `\($sha)`**\n\n\($links)\n<!-- quality:end -->")}
-          ' > "$RUNNER_TEMP/update.json"
-          if [[ -s "$RUNNER_TEMP/update.json" ]]; then
-            gh api --silent -X PATCH "$repo/pulls/$NUMBER" --input "$RUNNER_TEMP/update.json"
-          fi
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process'
+
+          const { GITHUB_REPOSITORY, GITHUB_RUN_ID, NUMBER, HEAD_SHA } = process.env
+          const repo = `repos/${GITHUB_REPOSITORY}`
+          const api = (...args) => JSON.parse(execFileSync('gh', ['api', ...args], {
+            encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+          }))
+
+          // При частичном повторе последняя попытка у каждого задания своя.
+          const pages = api('--paginate', '--slurp', `${repo}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=all&per_page=100`)
+          const jobs = pages.flatMap(page => page.jobs)
+          const links = ['check', 'browser-head'].map(name => {
+            const attempts = jobs.filter(item => item.name === name)
+            if (attempts.some(item => !Number.isInteger(item.run_attempt) || item.run_attempt < 1)) {
+              throw new Error(`Unknown attempt for ${name}`)
+            }
+            const job = attempts.sort((a, b) => b.run_attempt - a.run_attempt)[0]
+            if (!job?.conclusion || !job.html_url) throw new Error(`Missing result for ${name}`)
+            return `- [${name}](${job.html_url}) — ${job.conclusion}`
+          })
+
+          const path = `${repo}/pulls/${NUMBER}`
+          const pr = api(path)
+          if (pr.state !== 'open' || pr.head.sha !== HEAD_SHA || !pr.body?.includes('## Проверки')) process.exit(0)
+          const text = pr.body.replace(/\r/g, '').replace(/\n*<!-- quality:start -->.*?<!-- quality:end -->/gs, '')
+          const body = [text, '', '<!-- quality:start -->', '**CI для `' + HEAD_SHA + '`**',
+            '', ...links, '<!-- quality:end -->'].join('\n')
+          if (body !== pr.body) {
+            execFileSync('gh', ['api', '--silent', '-X', 'PATCH', path, '--input', '-'], {
+              input: JSON.stringify({ body }),
+            })
+          }
+          JS

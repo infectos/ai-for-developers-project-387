@@ -302,7 +302,7 @@ printf '%s\n' 'ci: добавлена проверка проекта' |
 
 #### Браузерная проверка PR
 
-В [Quality](.github/workflows/quality.yml) задание `check` по-прежнему проверяет результат пробного слияния. Параллельное задание `browser-head` без секретов модели проверяет саму ветку PR. Оно сверяет `git rev-parse HEAD` с `pull_request.head.sha`, собирает фронтенд и сервер с тегом `e2e`, запускает существующие сценарии Chromium. После проверок доверенного PR задание `publish-links` добавляет к описанию с разделом «Проверки» ссылки на оба задания и SHA. Для защиты `main` выберите в Settings → Rules → Rulesets обязательные проверки `check` и `browser-head`.
+В [Quality](.github/workflows/quality.yml) задание `check` по-прежнему проверяет результат пробного слияния. Параллельное задание `browser-head` без секретов модели проверяет саму ветку PR. Оно сверяет `git rev-parse HEAD` с `pull_request.head.sha`, собирает фронтенд и сервер с тегом `e2e`, запускает существующие сценарии Chromium. После проверок доверенного PR задание `publish-links` добавляет к описанию с разделом «Проверки» ссылки на оба задания и SHA. При частичном повторе оно читает [все попытки](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run) и выбирает последнюю для каждого задания отдельно. Если одна из проверок отсутствует или ещё не завершена, публикация завершается ошибкой и сохраняет прежнее описание. Для защиты `main` выберите в Settings → Rules → Rulesets обязательные проверки `check` и `browser-head`.
 
 В Actions откройте запуск Quality для PR и скачайте артефакт `browser-<SHA>-<попытка>` в течение 14 дней. Сверьте файл `SHA` с результатом `gh pr view <номер> --json headRefOid --jq .headRefOid`. Откройте `results.json` и каждый `traces/…/trace.zip` в [Playwright Trace Viewer](https://trace.playwright.dev/). После push повторите проверку. Trace сохраняется и при падении теста. Если сборка оборвалась до тестов, доступен только SHA.
 
@@ -328,9 +328,13 @@ docker compose run --rm --build -T -v "$PWD/tmp/browser:/evidence" tools check b
 
 [Конфигурация](opencode.json) подключает инструкции из [docs/agents](docs/agents/) и запрещает файловым инструментам выходить за пределы проекта, кроме каталога скиллов. Это ограничение не изолирует оболочку. Запускайте агента только для доверенного кода. [AGENTS.md](AGENTS.md#opencode-в-github-actions) описывает работу с задачами и коммитами.
 
-В Settings → Secrets and variables → Actions хранятся два секрета. `OPENCODE_API_KEY` даёт доступ к модели. Для `AGENT_GITHUB_TOKEN` используйте короткоживущий fine-grained PAT только для этого репозитория с правами Read and write на Contents и Pull requests. Права на Actions и Workflows не нужны.
+В Settings → Secrets and variables → Actions хранятся два секрета. `OPENCODE_API_KEY` даёт доступ к модели. Для `AGENT_GITHUB_TOKEN` используйте короткоживущий fine-grained PAT только для этого репозитория с правами Read and write на Contents и Pull requests. В [настройках токена](https://github.com/settings/personal-access-tokens) оставьте Actions и Workflows без доступа. Имя секрета в репозитории не подтверждает права PAT.
 
 В ручном режиме задание агента получает `issues: write` и `pull-requests: write`. Шаг запуска передаёт встроенный `GITHUB_TOKEN` как `GH_TOKEN` для работы с задачами и комментариями. Если агент создал коммиты от имени `opencode-agent`, отдельное задание с `AGENT_GITHUB_TOKEN` отправит их в ветку и откроет PR для задачи или обновит существующий PR. Так автоматически запустится CI. Изменения сливает владелец. Автоматический разбор обходится без PAT.
+
+Перед push задание `publish` проверяет все новые коммиты. Если хотя бы один затрагивает `.github/workflows/`, OpenCode останавливает публикацию и сообщает «нужен человек» с причиной `agent_failed`. Это касается и новых веток, и правок в существующих PR, включая отменённые следующим коммитом изменения. Изменения workflow владелец отправляет отдельно.
+
+Проверка действует только в этом задании публикации. При ручном push владелец проверяет YAML до отправки ветки, поскольку для [события pull_request](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request) используется версия с изменениями PR. Особого внимания требуют шаги с секретами и правами записи.
 
 ### Подготовка релиза
 
