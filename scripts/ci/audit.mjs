@@ -77,9 +77,11 @@ function readReport() {
       if (audit.scoreDisplayMode === 'error') throw new Error(`Lighthouse error: ${id}`)
       if (audit.score === null || audit.score === 1 || failures.some(item => item.id === id)) continue
       if (!Number.isFinite(audit.score) || audit.score < 0 || audit.score > 1) throw new Error('Invalid score')
+      const items = audit.details?.items
       failures.push({
         id, category, weight, score: audit.score, title: audit.title, displayValue: audit.displayValue,
-        description: audit.description, details: JSON.stringify(audit.details?.items?.slice(0, 3))?.slice(0, 1500),
+        description: audit.description,
+        details: JSON.stringify(Array.isArray(items) ? items.slice(0, 3) : items)?.slice(0, 1500),
       })
     }
   }
